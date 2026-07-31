@@ -16,7 +16,7 @@ envsubst '$pacmanrepo_name' < makepkg/docker/pacman.conf.tmpl > makepkg/docker/p
 python manage.py migrate
 python manage.py crontab add
 
-if ! grep -r -i -q "debug = true" data/settings.ini; then
+if ! grep -r -i -q "debug = True" data/settings.ini; then
     echo "Starting syslog:"
     syslog-ng --no-caps
     echo "Starting crond:"
