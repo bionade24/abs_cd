@@ -11,6 +11,9 @@ from django.utils import timezone
 from django.conf import settings
 from django.contrib.auth.models import User, AnonymousUser
 from cd_manager.alpm import ALPMHelper
+from cd_manager.path_helper import (is_valid_epoch, is_valid_pkgname, is_valid_pkgrel,
+                                    is_valid_pkgver, is_within, package_dir,
+                                    validate_pkgname)
 from cd_manager.recursion_helper import Recursionlimit
 from makepkg import makepkg
 from datetime import timedelta, datetime
@@ -26,7 +29,8 @@ REPO_REMOVE_BIN = "/usr/bin/repo-remove"
 class Package(models.Model):
     BuildStatus = models.TextChoices(
         'BuildStatus', 'SUCCESS FAILURE NOT_BUILT BUILDING PREPARING WAITING')
-    name = models.CharField(max_length=100, primary_key=True)
+    name = models.CharField(max_length=100, primary_key=True,
+                             validators=[validate_pkgname])
     repo_url = models.CharField(max_length=100)
     makepkg_extra_args = models.CharField(max_length=255, blank=True)
     build_status = models.CharField(choices=BuildStatus.choices,
@@ -41,7 +45,7 @@ class Package(models.Model):
 
     def pkgbuild_repo_status_check(self):
         # Returns True if repo changed
-        package_src = os.path.join(settings.PKGBUILDREPOS_PATH, self.name)
+        package_src = package_dir(settings.PKGBUILDREPOS_PATH, self.name)
         if not os.path.exists(package_src):
             Repo.clone_from(self.repo_url, package_src)
             return True
@@ -154,7 +158,7 @@ class Package(models.Model):
         raise RuntimeError(f"Building {self.name} failed.")
 
     def push_to_aur(self):
-        path = os.path.join(
+        path = package_dir(
             settings.PKGBUILDREPOS_PATH, self.name)
         try:
             pkg_repo = Repo(path=path).remote(name='aur')
@@ -174,13 +178,32 @@ class Package(models.Model):
 
 @receiver(pre_delete, sender=Package)
 def remove_pkgbuild_and_archpkg(sender, instance, using, **kwargs):
-    package_src = os.path.join(settings.PKGBUILDREPOS_PATH, instance.name)
-    if os.path.exists(package_src):
+    try:
+        package_src = package_dir(settings.PKGBUILDREPOS_PATH, instance.name)
+    except ValueError as e:
+        logger.warning(f"Skipping filesystem cleanup of {instance.name}: {e}")
+        package_src = None
+    if package_src and os.path.exists(package_src):
         srcinfo = ALPMHelper.get_srcinfo(instance.name).getcontent()
-        packages = srcinfo['pkgname']
-        pkg_version = srcinfo['pkgver'] + '-' + srcinfo['pkgrel']
-        if 'epoch' in srcinfo:
-            pkg_version = srcinfo['epoch'] + ':' + pkg_version
+        # The .SRCINFO file originates from the upstream repository, so its
+        # contents are untrusted input for everything that ends up in a path.
+        packages = []
+        for pkg in srcinfo['pkgname']:
+            if is_valid_pkgname(pkg):
+                packages.append(pkg)
+            else:
+                logger.warning(f"Skipping invalid package name from .SRCINFO: {pkg}")
+        pkg_version = None
+        if is_valid_pkgver(srcinfo['pkgver']) and is_valid_pkgrel(srcinfo['pkgrel']):
+            pkg_version = srcinfo['pkgver'] + '-' + srcinfo['pkgrel']
+            if 'epoch' in srcinfo:
+                if is_valid_epoch(srcinfo['epoch']):
+                    pkg_version = srcinfo['epoch'] + ':' + pkg_version
+                else:
+                    logger.warning(f"Skipping invalid epoch from .SRCINFO: {srcinfo['epoch']}")
+                    pkg_version = None
+        else:
+            logger.warning("Skipping package file cleanup: invalid version in .SRCINFO.")
         logger.debug(f"Removing git repo of {instance.name}: {package_src}")
         shutil.rmtree(package_src)
     else:
@@ -197,7 +220,11 @@ def remove_pkgbuild_and_archpkg(sender, instance, using, **kwargs):
         except subprocess.CalledProcessError as e:
             logger.warning(e.sdout + "\n This is itentional if the package was never built.")
         if pkg_version:
-            for file in glob.iglob(f"/repo/{pkg}-{pkg_version}-*.pkg.tar.*"):
+            for file in glob.iglob(os.path.join(settings.PACMANREPO_PATH,
+                                                f"{pkg}-{pkg_version}-*.pkg.tar.*")):
+                if not is_within(settings.PACMANREPO_PATH, file):
+                    logger.warning(f"Refusing to delete {file}: outside of {settings.PACMANREPO_PATH}")
+                    continue
                 logger.debug(f"Deleting {file}")
                 os.remove(file)
     key = GpgKey.get_most_appropriate_key(AnonymousUser)

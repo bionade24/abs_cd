@@ -1,7 +1,11 @@
 import logging
 import os
+import tempfile
+from unittest import mock
+from django.core.exceptions import ValidationError
 from django.test import TestCase, override_settings
 from cd_manager.alpm import ALPMHelper, PackageNotFoundError
+from cd_manager.path_helper import package_dir, safe_join
 from cd_manager.recursion_helper import Recursionlimit
 from cd_manager.models import Package
 
@@ -95,3 +99,79 @@ class TestALPMHelper(TestCase):
 
         #if os.path.isdir("./tests"):
         #    shutil.rmtree("./tests")
+
+
+class TestPackageNamePathSafety(TestCase):
+    """A package name is used as a directory name and as a file name pattern,
+    so it must never be able to point outside of the configured base dirs."""
+
+    UNSAFE_NAMES = ['../../etc', '../../../root', 'foo/bar', '/etc/passwd', '..',
+                    '.hidden', 'Foo', 'foo bar', '']
+
+    def test_safe_join_rejects_traversal(self):
+        for name in ['../../etc', '../../../root/.ssh']:
+            with self.assertRaises(ValueError, msg=name):
+                safe_join('/var/packages', name)
+
+    def test_package_dir_rejects_traversal(self):
+        for name in ['../../etc', '../../../root/.ssh', 'foo/bar', '/etc/passwd', '..', '']:
+            with self.assertRaises(ValueError, msg=name):
+                package_dir('/var/packages', name)
+
+    def test_package_dir_allows_regular_names(self):
+        self.assertEqual(package_dir('/var/packages', 'linux-akulm'),
+                         os.path.join('/var/packages', 'linux-akulm'))
+
+    def test_safe_join_allows_regular_names(self):
+        self.assertEqual(safe_join('/var/packages', 'linux-akulm'),
+                         os.path.join('/var/packages', 'linux-akulm'))
+
+    def test_package_dir_rejects_symlink_escape(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            base = os.path.join(tmpdir, 'base')
+            outside = os.path.join(tmpdir, 'outside')
+            os.makedirs(base)
+            os.makedirs(outside)
+            os.symlink(outside, os.path.join(base, 'evil'))
+            with self.assertRaises(ValueError):
+                package_dir(base, 'evil')
+
+    def test_model_validator_rejects_unsafe_names(self):
+        for name in self.UNSAFE_NAMES:
+            package = Package(name=name, repo_url='https://example.org/x.git')
+            with self.assertRaises(ValidationError, msg=name):
+                package.full_clean()
+
+    def test_model_validator_accepts_regular_names(self):
+        for name in ['linux-akulm', 'python-foo', 'gtk+', 'foo.bar', '2fa', 'a_b',
+                     'gazebo-10', 'seafile-client']:
+            package = Package(name=name, repo_url='https://example.org/x.git')
+            package.full_clean()
+
+    def test_admin_form_rejects_unsafe_name(self):
+        from cd_manager.admin import PackageAdmin
+        form = PackageAdmin(Package, None).get_form(None)(
+            {'name': '../../etc', 'repo_url': 'https://example.org/x.git',
+             'aur_push': 'on'})
+        self.assertFalse(form.is_valid())
+        self.assertIn('name', form.errors)
+
+    def test_repo_status_check_refuses_traversal(self):
+        # objects.create() bypasses model validators, so the path handling
+        # has to refuse the name on its own.
+        package = Package.objects.create(name='../../etc', repo_url='https://example.org/x.git')
+        with self.assertRaises(ValueError):
+            package.pkgbuild_repo_status_check()
+
+    def test_delete_does_not_touch_paths_outside_base_dir(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            victim = os.path.join(tmpdir, 'victim')
+            os.makedirs(victim)
+            base = os.path.join(tmpdir, 'packages')
+            os.makedirs(base)
+            with override_settings(PKGBUILDREPOS_PATH=base):
+                package = Package.objects.create(name='../../victim',
+                                                 repo_url='https://example.org/x.git')
+                with mock.patch('cd_manager.models.subprocess.run'):
+                    package.delete()
+            self.assertTrue(os.path.isdir(victim), "victim directory was removed")

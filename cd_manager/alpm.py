@@ -6,6 +6,7 @@ from typing import Callable
 from typing import Optional
 from pycman.config import PacmanConfig
 from cd_manager.pkgbuild import SRCINFO
+from cd_manager.path_helper import package_dir
 from django.conf import settings
 from django.core.exceptions import ObjectDoesNotExist
 
@@ -47,7 +48,8 @@ class ALPMHelper:
 
     @staticmethod
     def get_srcinfo(pkgname: str):
-        srcinfo_path = os.path.join(settings.PKGBUILDREPOS_PATH, pkgname, '.SRCINFO')
+        srcinfo_path = os.path.join(package_dir(settings.PKGBUILDREPOS_PATH, pkgname),
+                                   '.SRCINFO')
         if not os.path.isfile(srcinfo_path):
             try:
                 from cd_manager.models import Package
