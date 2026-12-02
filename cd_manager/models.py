@@ -86,60 +86,64 @@ class Package(models.Model):
         self.build_output = None
         self.save()
 
-        if repo_status_check:
-            self.pkgbuild_repo_status_check()
-        deps = ALPMHelper().get_deps(pkgname=self.name, rundeps=True, makedeps=True)
-        with Recursionlimit(2000):
-            for wanted_dep in deps:
-                wanted_dep = ALPMHelper.parse_dep_req(wanted_dep)
-                query = Package.objects.filter(name__icontains=wanted_dep.name)
-                if len(query) == 0:
-                    continue
-                dep_pkgobj = None
-                for potdep in query:
-                    try:
-                        potdep.pkgbuild_repo_status_check()  # For case only latest version of potdep satifies wanted_dep
-                    except BaseException:  # TODO: Own exception system
-                        logger.exception(f"Git operations for pkg {dep_pkgobj.name} providing dependency \
-                                {wanted_dep.name} for pkg {self.name} failed:")
-                        self.build_failure()
-                    if ALPMHelper.satifies_ver_req(wanted_dep, potdep.name):
-                        dep_pkgobj = potdep
-                        logger.debug(f"{potdep.name} satifies dependency requirement {wanted_dep.depends_entry} \
-                                       of {self.name}.")
-                        break
-                if not dep_pkgobj:
-                    logger.debug(f"No package satisfiying {wanted_dep.depends_entry} in local database. \
-                                   Trying next dependency of {self.name}")
-                    continue
-                one_week_ago = timezone.now() - timedelta(days=7)
-                if dep_pkgobj.build_status != 'SUCCESS' or \
-                   dep_pkgobj.build_date < one_week_ago or \
-                   force_rebuild:
-                    if self.build_status != 'WAITING':
-                        self.build_status = 'WAITING'
-                        self.save()
-                    try:
-                        scheduled_cd_pkgs = dep_pkgobj.build(user, force_rebuild=force_rebuild, scheduled_cd_pkgs=scheduled_cd_pkgs,
-                                                      repo_status_check=False)
-                    except BaseException:  # TODO: Own exception system
-                        logger.exception(f"Building pkg {dep_pkgobj.name} providing dependency {wanted_dep.name} for pkg \
-                                {self.name} failed:")
-                        self.build_failure()
-                else:
-                    logger.info(
-                        f"Successful build of dependency {dep_pkgobj.name} is newer than 7 days. Skipping rebuild.")
+        try:
+            if repo_status_check:
+                self.pkgbuild_repo_status_check()
+            deps = ALPMHelper().get_deps(pkgname=self.name, rundeps=True, makedeps=True)
+            with Recursionlimit(2000):
+                for wanted_dep in deps:
+                    wanted_dep = ALPMHelper.parse_dep_req(wanted_dep)
+                    query = Package.objects.filter(name__icontains=wanted_dep.name)
+                    if len(query) == 0:
+                        continue
+                    dep_pkgobj = None
+                    for potdep in query:
+                        try:
+                            potdep.pkgbuild_repo_status_check()  # For case only latest version of potdep satifies wanted_dep
+                        except BaseException:  # TODO: Own exception system
+                            logger.exception(f"Git operations for pkg {dep_pkgobj.name} providing dependency \
+                                    {wanted_dep.name} for pkg {self.name} failed:")
+                            self.build_failure()
+                        if ALPMHelper.satifies_ver_req(wanted_dep, potdep.name):
+                            dep_pkgobj = potdep
+                            logger.debug(f"{potdep.name} satifies dependency requirement {wanted_dep.depends_entry} \
+                                           of {self.name}.")
+                            break
+                    if not dep_pkgobj:
+                        logger.debug(f"No package satisfiying {wanted_dep.depends_entry} in local database. \
+                                       Trying next dependency of {self.name}")
+                        continue
+                    one_week_ago = timezone.now() - timedelta(days=7)
+                    if dep_pkgobj.build_status != 'SUCCESS' or \
+                       dep_pkgobj.build_date < one_week_ago or \
+                       force_rebuild:
+                        if self.build_status != 'WAITING':
+                            self.build_status = 'WAITING'
+                            self.save()
+                        try:
+                            scheduled_cd_pkgs = dep_pkgobj.build(user, force_rebuild=force_rebuild, scheduled_cd_pkgs=scheduled_cd_pkgs,
+                                                          repo_status_check=False)
+                        except BaseException:  # TODO: Own exception system
+                            logger.exception(f"Building pkg {dep_pkgobj.name} providing dependency {wanted_dep.name} for pkg \
+                                    {self.name} failed:")
+                            self.build_failure()
+                    else:
+                        logger.info(
+                            f"Successful build of dependency {dep_pkgobj.name} is newer than 7 days. Skipping rebuild.")
 
-        if self.build_status != 'PREPARING':
-            self.build_status = 'PREPARING'
-            self.save()
-        makepkg.PackageSystem().build(self, user, self.makepkg_extra_args)
-        if self.build_status == 'SUCCESS' and self.aur_push:
-            self.push_to_aur()
-        elif not self.aur_push and self.aur_push_output:
-            self.aur_push_output = None
-            self.save()
-        return scheduled_cd_pkgs
+            if self.build_status != 'PREPARING':
+                self.build_status = 'PREPARING'
+                self.save()
+            makepkg.PackageSystem().build(self, user, self.makepkg_extra_args)
+            if self.build_status == 'SUCCESS' and self.aur_push:
+                self.push_to_aur()
+            elif not self.aur_push and self.aur_push_output:
+                self.aur_push_output = None
+                self.save()
+            return scheduled_cd_pkgs
+        except BaseException:
+            logger.exception(f"Building {self.name} failed:")
+            self.build_failure()
 
     def rebuildtree(self):
         self.build(force_rebuild=True)
