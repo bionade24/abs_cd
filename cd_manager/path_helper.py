@@ -96,3 +96,23 @@ def package_dir(base_dir, name):
     if not is_safe_path_component(name):
         raise ValueError(f"Invalid package name: {name}")
     return safe_join(base_dir, name)
+
+
+# The AUR is reached over SSH. The host and the user are pinned here on
+# purpose: a git remote URL must never be derived from a user supplied value,
+# because git supports transports like 'ext::' that run arbitrary commands.
+AUR_HOST = 'aur.archlinux.org'
+AUR_USER = 'aur'
+AUR_REMOTE_NAME = 'aur'
+
+
+def aur_remote_url(pkgname):
+    """Return the git remote URL of the AUR repository of a package.
+
+    The URL is built from a validated package name and the pinned AUR host,
+    so it can only ever address the repository of that very package.
+    Raises ValueError if the name is not a valid package name.
+    """
+    if not is_valid_pkgname(pkgname):
+        raise ValueError(f"Invalid package name for AUR push: {pkgname}")
+    return f"{AUR_USER}@{AUR_HOST}:{pkgname}.git"

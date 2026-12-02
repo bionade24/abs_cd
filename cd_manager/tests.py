@@ -5,7 +5,7 @@ from unittest import mock
 from django.core.exceptions import ValidationError
 from django.test import TestCase, override_settings
 from cd_manager.alpm import ALPMHelper, PackageNotFoundError
-from cd_manager.path_helper import package_dir, safe_join
+from cd_manager.path_helper import aur_remote_url, package_dir, safe_join
 from cd_manager.recursion_helper import Recursionlimit
 from cd_manager.models import Package
 
@@ -175,3 +175,76 @@ class TestPackageNamePathSafety(TestCase):
                 with mock.patch('cd_manager.models.subprocess.run'):
                     package.delete()
             self.assertTrue(os.path.isdir(victim), "victim directory was removed")
+
+
+class TestAURPush(TestCase):
+    """The AUR remote URL has to be derived from a validated package name and
+    a pinned host, and the remote that is persisted in the git config must not
+    point anywhere else."""
+
+    def test_remote_url_rejects_invalid_names(self):
+        for name in ['../../etc', 'foo/bar', 'ext::sh -c id', '', 'Foo',
+                     'aur@evil.com:x', 'aur.archlinux.org:other']:
+            with self.assertRaises(ValueError, msg=name):
+                aur_remote_url(name)
+
+    def test_remote_url_pins_host_and_user(self):
+        url = aur_remote_url('linux-akulm')
+        self.assertEqual(url, 'aur@aur.archlinux.org:linux-akulm.git')
+        self.assertNotIn('://', url)
+        self.assertNotIn('/', url)
+        self.assertEqual(url.count('@'), 1)
+        self.assertEqual(url.split('@', 1)[1].split(':', 1)[0], 'aur.archlinux.org')
+
+    def test_push_refuses_invalid_package_name(self):
+        package = Package.objects.create(name='../../etc', repo_url='https://example.org/x.git')
+        with mock.patch('cd_manager.models.Repo') as repo:
+            package.push_to_aur()
+        repo.assert_not_called()
+        self.assertIn('Invalid package name', package.aur_push_output)
+
+    def test_push_creates_the_remote_with_the_pinned_url(self):
+        package = Package.objects.create(name='linux-akulm', repo_url='https://example.org/x.git')
+        repo = mock.MagicMock()
+        repo.remote.side_effect = ValueError("Remote named 'aur' didn't exist")
+        remote = mock.MagicMock()
+        remote.push.return_value = [mock.MagicMock(summary='pushed')]
+        repo.create_remote.return_value = remote
+        with mock.patch('cd_manager.models.Repo', return_value=repo):
+            package.push_to_aur()
+        repo.create_remote.assert_called_once_with('aur', 'aur@aur.archlinux.org:linux-akulm.git')
+        remote.fetch.assert_called_once()
+        remote.push.assert_called_once()
+        self.assertEqual(package.aur_push_output, 'pushed')
+
+    def test_push_resets_a_remote_pointing_elsewhere(self):
+        package = Package.objects.create(name='linux-akulm', repo_url='https://example.org/x.git')
+        stale = mock.MagicMock()
+        stale.url = 'aur@aur.archlinux.org:somebody-elses-pkg.git'
+        fresh = mock.MagicMock()
+        fresh.push.return_value = [mock.MagicMock(summary='pushed')]
+        repo = mock.MagicMock()
+        repo.remote.return_value = stale
+        repo.create_remote.return_value = fresh
+        with mock.patch('cd_manager.models.Repo', return_value=repo):
+            package.push_to_aur()
+        repo.delete_remote.assert_called_once_with('aur')
+        repo.create_remote.assert_called_once_with('aur', 'aur@aur.archlinux.org:linux-akulm.git')
+        stale.fetch.assert_not_called()
+        stale.push.assert_not_called()
+        fresh.fetch.assert_called_once()
+        fresh.push.assert_called_once()
+
+    def test_push_keeps_a_correct_remote(self):
+        package = Package.objects.create(name='linux-akulm', repo_url='https://example.org/x.git')
+        remote = mock.MagicMock()
+        remote.url = 'aur@aur.archlinux.org:linux-akulm.git'
+        remote.push.return_value = [mock.MagicMock(summary='pushed')]
+        repo = mock.MagicMock()
+        repo.remote.return_value = remote
+        with mock.patch('cd_manager.models.Repo', return_value=repo):
+            package.push_to_aur()
+        repo.delete_remote.assert_not_called()
+        repo.create_remote.assert_not_called()
+        remote.fetch.assert_called_once()
+        remote.push.assert_called_once()

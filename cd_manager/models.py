@@ -11,9 +11,10 @@ from django.utils import timezone
 from django.conf import settings
 from django.contrib.auth.models import User, AnonymousUser
 from cd_manager.alpm import ALPMHelper
-from cd_manager.path_helper import (is_valid_epoch, is_valid_pkgname, is_valid_pkgrel,
-                                    is_valid_pkgver, is_within, package_dir,
-                                    validate_pkgname)
+from cd_manager.path_helper import (AUR_REMOTE_NAME, aur_remote_url,
+                                    is_valid_epoch, is_valid_pkgname,
+                                    is_valid_pkgrel, is_valid_pkgver,
+                                    is_within, package_dir, validate_pkgname)
 from cd_manager.recursion_helper import Recursionlimit
 from makepkg import makepkg
 from datetime import timedelta, datetime
@@ -158,15 +159,29 @@ class Package(models.Model):
         raise RuntimeError(f"Building {self.name} failed.")
 
     def push_to_aur(self):
+        try:
+            remote_url = aur_remote_url(self.name)
+        except ValueError as e:
+            logger.warning(f"Refusing to push {self.name} to the AUR: {e}")
+            self.aur_push_output = str(e)
+            self.save()
+            return
         path = package_dir(
             settings.PKGBUILDREPOS_PATH, self.name)
+        repo = Repo(path=path)
         try:
-            pkg_repo = Repo(path=path).remote(name='aur')
+            pkg_repo = repo.remote(name=AUR_REMOTE_NAME)
         except ValueError:
-            pkg_repo = Repo(path=path).create_remote(
-                'aur', "aur@aur.archlinux.org:/{0}.git".format(self.name))
-        pkg_repo.fetch()
+            pkg_repo = repo.create_remote(AUR_REMOTE_NAME, remote_url)
+        else:
+            # The remote is persisted in the git config of the clone, so it can
+            # point somewhere else than the package that is about to be pushed.
+            if pkg_repo.url != remote_url:
+                logger.warning(f"Resetting AUR remote of {self.name} to {remote_url}")
+                repo.delete_remote(AUR_REMOTE_NAME)
+                pkg_repo = repo.create_remote(AUR_REMOTE_NAME, remote_url)
         try:
+            pkg_repo.fetch()
             info = pkg_repo.push()[0]
             self.aur_push_output = str(info.summary)
         except GitCommandError as e:
