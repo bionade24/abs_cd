@@ -5,6 +5,7 @@ from django.contrib import admin
 from django.http.response import HttpResponseRedirect
 from django.urls import re_path
 from django.utils import timezone
+from django.views.decorators.http import require_POST
 from django.shortcuts import render
 from cd_manager.models import Package
 from makepkg.docker_conn import Connection
@@ -25,7 +26,7 @@ class CustomAdminSite(admin.AdminSite):
                 ),
                 re_path(
                     r'^rebuild_all_pkgs$',
-                    self.admin_view(self.rebuild_all_pkgs),
+                    self.admin_view(require_POST(self.rebuild_all_pkgs)),
                     name='rebuild_all_pkgs',
                 ),
         ]

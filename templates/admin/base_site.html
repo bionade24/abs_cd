@@ -14,7 +14,12 @@
 <div id="admin_option_list">
     <ul>
         <li class="admin_option"><a class="button" href="{% url 'admin:abs_cd_log' %}">ABS_CD log</a></li>
-        <li class="admin_option"><a class="button" href="{% url 'admin:rebuild_all_pkgs' %}">Rebuild all pkgs</a></li>
+        <li class="admin_option">
+            <form method="post" action="{% url 'admin:rebuild_all_pkgs' %}" style="display:inline">
+                {% csrf_token %}
+                <button type="submit" class="button">Rebuild all pkgs</button>
+            </form>
+        </li>
     </ul>
 </div>
 {% endif %}

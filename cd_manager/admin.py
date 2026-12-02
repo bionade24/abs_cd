@@ -4,6 +4,7 @@ from django.utils.html import format_html
 from django.urls import reverse
 from django.urls import re_path
 from django.http.response import HttpResponseRedirect
+from django.views.decorators.http import require_POST
 from cd_manager.models import Package, GpgKey
 from cd_manager.forms import GpgKeySubmitForm
 from cd_manager.admin_site import site
@@ -26,23 +27,31 @@ class PackageAdmin(admin.ModelAdmin):
         custom_urls = [
             re_path(
                 r'^(?P<package_name>.+)/build/$',
-                self.admin_site.admin_view(self.build),
+                self.admin_site.admin_view(require_POST(self.build)),
                 name='build',
             ),
             re_path(
                 r'^(?P<package_name>.+)/rebuildtree/$',
-                self.admin_site.admin_view(self.rebuildtree),
+                self.admin_site.admin_view(require_POST(self.rebuildtree)),
                 name='rebuildtree',
             ),
         ]
         return custom_urls + urls
 
     def package_actions(self, obj):
+        # The changelist results table is always wrapped in Django's
+        # "#changelist-form", which already carries the CSRF token. Nested
+        # <form> elements are invalid HTML and get dropped by the browser
+        # (the stray </form> closes the outer form instead), so the actions
+        # are plain submit buttons that retarget the enclosing form via
+        # "formaction".
         return format_html(
-            '<a class="button" href="{}">Build Package</a>&nbsp;'
-            '<a class="button" href="{}">Rebuild Dep Tree</a>',
-            reverse('admin:build', args=[obj.pk]),
-            reverse('admin:rebuildtree', args=[obj.pk]),
+            '<button type="submit" formmethod="post" formaction="{build_url}" '
+            'class="button" style="margin-right:4px">Build Package</button>'
+            '<button type="submit" formmethod="post" formaction="{rebuildtree_url}" '
+            'class="button">Rebuild Dep Tree</button>',
+            build_url=reverse('admin:build', args=[obj.pk]),
+            rebuildtree_url=reverse('admin:rebuildtree', args=[obj.pk]),
         )
     package_actions.short_description = 'Package Actions'
     package_actions.allow_tags = True
