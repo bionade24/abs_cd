@@ -1,7 +1,15 @@
 import os
 import re
+from urllib.parse import urlsplit
 
 from django.core.exceptions import ValidationError
+
+
+# Git remote URLs may use a number of transports. Some of them are dangerous:
+# 'ext::' makes git run an arbitrary command, 'file://' reaches into the local
+# filesystem and the scp like syntax 'user@host:path' is not a URL at all.
+# Only the protocols meant for remote repositories are allowed here.
+ALLOWED_REPO_URL_SCHEMES = ('http', 'https', 'ssh', 'git')
 
 
 # A pkgname is used as a directory name below PKGBUILDREPOS_PATH and as the
@@ -116,3 +124,42 @@ def aur_remote_url(pkgname):
     if not is_valid_pkgname(pkgname):
         raise ValueError(f"Invalid package name for AUR push: {pkgname}")
     return f"{AUR_USER}@{AUR_HOST}:{pkgname}.git"
+
+
+class InvalidRepoUrlError(Exception):
+    """A repository URL is not one that git can clone from.
+
+    This is deliberately not a ValueError: the callers of the git helpers
+    use ValueError to detect a broken clone and re-download it, and a URL that
+    git must not be pointed at has to abort the operation instead.
+    """
+
+
+def repo_url_scheme(value):
+    """Return the scheme of a git remote URL.
+
+    Raises InvalidRepoUrlError if the URL is not one that git can clone from,
+    that is if it does not use one of the allowed protocols or if it has no
+    host.
+    """
+    if not isinstance(value, str) or not value.strip():
+        raise InvalidRepoUrlError(f"Invalid repository URL: {value!r}")
+    try:
+        parsed = urlsplit(value.strip())
+    except ValueError as e:
+        raise InvalidRepoUrlError(f"Invalid repository URL: {value!r}") from e
+    if parsed.scheme not in ALLOWED_REPO_URL_SCHEMES:
+        raise InvalidRepoUrlError(
+            f"Invalid repository URL: {value!r}. Only the protocols "
+            f"{', '.join(ALLOWED_REPO_URL_SCHEMES)} are allowed.")
+    if not parsed.netloc:
+        raise InvalidRepoUrlError(f"Invalid repository URL: {value!r}. It has no host.")
+    return parsed.scheme
+
+
+def validate_repo_url(value):
+    """Model validator: repo_url has to be a URL that git can clone from."""
+    try:
+        repo_url_scheme(value)
+    except InvalidRepoUrlError as e:
+        raise ValidationError(str(e), code='invalid_repo_url')

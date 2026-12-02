@@ -5,7 +5,8 @@ from unittest import mock
 from django.core.exceptions import ValidationError
 from django.test import TestCase, override_settings
 from cd_manager.alpm import ALPMHelper, PackageNotFoundError
-from cd_manager.path_helper import aur_remote_url, package_dir, safe_join
+from cd_manager.path_helper import (InvalidRepoUrlError, aur_remote_url,
+                                   package_dir, repo_url_scheme, safe_join)
 from cd_manager.recursion_helper import Recursionlimit
 from cd_manager.models import Package
 
@@ -248,3 +249,76 @@ class TestAURPush(TestCase):
         repo.create_remote.assert_not_called()
         remote.fetch.assert_called_once()
         remote.push.assert_called_once()
+
+
+class TestRepoUrlValidation(TestCase):
+    """repo_url has to be a URL that git can clone from."""
+
+    ALLOWED = ['https://github.com/archlinux/svntogit-community.git',
+               'http://github.com/foo/bar.git',
+               'ssh://git@github.com/foo/bar.git',
+               'git://github.com/foo/bar.git',
+               'HTTPS://github.com/foo/bar.git']
+
+    REJECTED = ['file:///etc/passwd',
+                'ext::sh -c "id"',
+                'ftp://github.com/foo/bar.git',
+                'ftps://github.com/foo/bar.git',
+                'javascript:alert(1)',
+                'git@github.com:foo/bar.git',
+                '/local/path/to/repo.bundle',
+                './relative/path.git',
+                'https:///no/host.git',
+                '',
+                None]
+
+    def test_allowed_urls_pass(self):
+        for url in self.ALLOWED:
+            self.assertIn(repo_url_scheme(url), ('http', 'https', 'ssh', 'git'), url)
+
+    def test_rejected_urls_raise(self):
+        for url in self.REJECTED:
+            with self.assertRaises(InvalidRepoUrlError, msg=repr(url)):
+                repo_url_scheme(url)
+
+    def test_model_validator_rejects_bad_urls(self):
+        for url in self.REJECTED:
+            package = Package(name='demo-pkg', repo_url=url)
+            with self.assertRaises(ValidationError, msg=repr(url)):
+                package.full_clean()
+
+    def test_model_validator_accepts_good_urls(self):
+        for url in self.ALLOWED:
+            package = Package(name='demo-pkg', repo_url=url)
+            package.full_clean()
+
+    def test_admin_form_rejects_bad_url(self):
+        from cd_manager.admin import PackageAdmin
+        form = PackageAdmin(Package, None).get_form(None)(
+            {'name': 'demo-pkg', 'repo_url': 'ext::sh -c id', 'aur_push': 'on'})
+        self.assertFalse(form.is_valid())
+        self.assertIn('repo_url', form.errors)
+
+    def test_clone_refuses_a_url_git_cannot_clone_from(self):
+        package = Package.objects.create(name='demo-pkg', repo_url='ext::sh -c id')
+        with mock.patch('cd_manager.models.Repo') as repo:
+            with self.assertRaises(InvalidRepoUrlError):
+                package.pkgbuild_repo_status_check()
+        repo.assert_not_called()
+
+    def test_pull_refuses_a_remote_url_git_cannot_clone_from(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            # The package directory has to exist, otherwise the clone instead
+            # of the pull would be checked.
+            os.makedirs(os.path.join(tmpdir, 'demo-pkg'))
+            package = Package.objects.create(name='demo-pkg', repo_url='https://example.org/x.git')
+            with override_settings(PKGBUILDREPOS_PATH=tmpdir):
+                with mock.patch('cd_manager.models.Repo') as repo:
+                    remote = mock.MagicMock()
+                    remote.exists.return_value = True
+                    remote.urls = ['ext::sh -c id']
+                    repo.return_value.bare = False
+                    repo.return_value.remote.return_value = remote
+                    with self.assertRaises(InvalidRepoUrlError):
+                        package.pkgbuild_repo_status_check()
+        remote.pull.assert_not_called()

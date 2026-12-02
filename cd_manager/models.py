@@ -14,7 +14,8 @@ from cd_manager.alpm import ALPMHelper
 from cd_manager.path_helper import (AUR_REMOTE_NAME, aur_remote_url,
                                     is_valid_epoch, is_valid_pkgname,
                                     is_valid_pkgrel, is_valid_pkgver,
-                                    is_within, package_dir, validate_pkgname)
+                                    is_within, package_dir, repo_url_scheme,
+                                    validate_pkgname, validate_repo_url)
 from cd_manager.recursion_helper import Recursionlimit
 from makepkg import makepkg
 from datetime import timedelta, datetime
@@ -32,7 +33,7 @@ class Package(models.Model):
         'BuildStatus', 'SUCCESS FAILURE NOT_BUILT BUILDING PREPARING WAITING')
     name = models.CharField(max_length=100, primary_key=True,
                              validators=[validate_pkgname])
-    repo_url = models.CharField(max_length=100)
+    repo_url = models.CharField(max_length=100, validators=[validate_repo_url])
     makepkg_extra_args = models.CharField(max_length=255, blank=True)
     build_status = models.CharField(choices=BuildStatus.choices,
                                     default='NOT_BUILT', max_length=10)
@@ -46,6 +47,10 @@ class Package(models.Model):
 
     def pkgbuild_repo_status_check(self):
         # Returns True if repo changed
+        # Only URLs that git can clone from are accepted. This keeps the clone
+        # and the pull from being pointed at a local path or at a transport
+        # that makes git run commands.
+        repo_url_scheme(self.repo_url)
         package_src = package_dir(settings.PKGBUILDREPOS_PATH, self.name)
         if not os.path.exists(package_src):
             Repo.clone_from(self.repo_url, package_src)
@@ -62,6 +67,9 @@ class Package(models.Model):
                 assert remote.exists()
                 matched_url = None
                 for url in remote.urls:
+                    # Every configured URL of the remote is used by git, so
+                    # all of them have to be cloneable URLs.
+                    repo_url_scheme(url)
                     if url == self.repo_url:
                         matched_url = url
                 assert matched_url
