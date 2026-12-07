@@ -1,9 +1,9 @@
 import os
 import shutil
-import logging
 import glob
 import subprocess
 import gpg
+import logging
 from django.db import models
 from django.db.models.signals import pre_delete
 from django.dispatch import receiver
@@ -21,6 +21,7 @@ from makepkg import makepkg
 from datetime import timedelta, datetime
 from git import Repo
 from git.exc import GitCommandError
+from cd_manager.repo_lock import repo_lock
 
 
 logger = logging.getLogger(__name__)
@@ -233,32 +234,33 @@ def remove_pkgbuild_and_archpkg(sender, instance, using, **kwargs):
         packages = [instance.name]
         pkg_version = None
     for pkg in packages:
-        try:
-            logger.debug(f"Trying to remove {pkg} from local repo database")
-            repo_add_output = subprocess.run([REPO_REMOVE_BIN, '-q', '-R', settings.PACMANDB_FILENAME, pkg],
-                                             stderr=subprocess.PIPE, cwd=settings.PACMANREPO_PATH) \
-                                        .stderr.decode('UTF-8').strip('\n')
-            if repo_add_output:
-                logger.warning(repo_add_output)
-        except subprocess.CalledProcessError as e:
-            logger.warning(e.sdout + "\n This is itentional if the package was never built.")
-        if pkg_version:
-            for file in glob.iglob(os.path.join(settings.PACMANREPO_PATH,
-                                                f"{pkg}-{pkg_version}-*.pkg.tar.*")):
-                if not is_within(settings.PACMANREPO_PATH, file):
-                    logger.warning(f"Refusing to delete {file}: outside of {settings.PACMANREPO_PATH}")
-                    continue
-                logger.debug(f"Deleting {file}")
-                os.remove(file)
-    key = GpgKey.get_most_appropriate_key(AnonymousUser)
-    if key:
-        try:
-            key.sign(os.path.join(settings.PACMANREPO_PATH, settings.PACMANDB_FILENAME))
-            key.sign(os.path.join(settings.PACMANREPO_PATH, settings.PACMAN_FILESDB_FILENAME))
-        except gpg.errors.GpgError:
-            logger.exception("Error while signing repo databases:")
-    else:
-        logger.warning("Can't sign repo database: No usable signing key found.")
+        with repo_lock():
+            try:
+                logger.debug(f"Trying to remove {pkg} from local repo database")
+                repo_add_output = subprocess.run([REPO_REMOVE_BIN, '-q', '-R', settings.PACMANDB_FILENAME, pkg],
+                                                 stderr=subprocess.PIPE, cwd=settings.PACMANREPO_PATH) \
+                                            .stderr.decode('UTF-8').strip('\n')
+                if repo_add_output:
+                    logger.warning(repo_add_output)
+            except subprocess.CalledProcessError as e:
+                logger.warning(e.sdout + "\n This is itentional if the package was never built.")
+            if pkg_version:
+                for file in glob.iglob(os.path.join(settings.PACMANREPO_PATH,
+                                                    f"{pkg}-{pkg_version}-*.pkg.tar.*")):
+                    if not is_within(settings.PACMANREPO_PATH, file):
+                        logger.warning(f"Refusing to delete {file}: outside of {settings.PACMANREPO_PATH}")
+                        continue
+                    logger.debug(f"Deleting {file}")
+                    os.remove(file)
+        key = GpgKey.get_most_appropriate_key(AnonymousUser)
+        if key:
+            try:
+                key.sign(os.path.join(settings.PACMANREPO_PATH, settings.PACMANDB_FILENAME))
+                key.sign(os.path.join(settings.PACMANREPO_PATH, settings.PACMAN_FILESDB_FILENAME))
+            except gpg.errors.GpgError:
+                logger.exception("Error while signing repo databases:")
+        else:
+            logger.warning("Can't sign repo database: No usable signing key found.")
 
 
 

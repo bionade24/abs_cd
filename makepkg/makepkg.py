@@ -8,6 +8,8 @@ from datetime import datetime, timedelta
 from django.utils import timezone
 from django.conf import settings
 from cd_manager import models
+from cd_manager.path_helper import package_dir
+from cd_manager.repo_lock import repo_lock
 from .docker_conn import Connection
 
 
@@ -29,10 +31,11 @@ class PackageSystem:
     def __init__(self):
         if settings.PACMANDB_FILENAME not in os.listdir(settings.PACMANREPO_PATH):
             # 1st run or repo name changed
-            proc = subprocess.run([REPO_ADD_BIN, '-q', settings.PACMANDB_FILENAME],
-                                  stderr=subprocess.PIPE, cwd=settings.PACMANREPO_PATH)
-            if proc.returncode != 0:
-                logger.error("Creating the pacman repo failed:\n" + proc.stderr)
+            with repo_lock():
+                proc = subprocess.run([REPO_ADD_BIN, '-q', settings.PACMANDB_FILENAME],
+                                      stderr=subprocess.PIPE, cwd=settings.PACMANREPO_PATH)
+                if proc.returncode != 0:
+                    logger.error("Creating the pacman repo failed:\n" + proc.stderr)
             self._generate_image()
             return
         try:
@@ -96,21 +99,22 @@ class PackageSystem:
                             key.sign(os.path.join(settings.PACMANREPO_PATH, pkg))
                     except gpg.errors.GpgError:
                         logger.exception("Error while signing packages:")
-                try:
-                    repo_add_output = subprocess.run([REPO_ADD_BIN, '-q', '-R', settings.PACMANDB_FILENAME]
-                                                     + built_pkgs, check=True, stderr=subprocess.PIPE,
-                                                     cwd=settings.PACMANREPO_PATH) \
-                                                     .stderr.decode('UTF-8').strip('\n')
-                    if repo_add_output:
-                        logger.warning(repo_add_output)
-                    if key:
-                        try:
-                            key.sign(os.path.join(settings.PACMANREPO_PATH, settings.PACMANDB_FILENAME))
-                            key.sign(os.path.join(settings.PACMANREPO_PATH, settings.PACMAN_FILESDB_FILENAME))
-                        except gpg.errors.GpgError:
-                            logger.exception("Error while signing repo databases:")
-                except subprocess.CalledProcessError:
-                    logger.exception("Updating the repo database failed:")
+                with repo_lock():
+                    try:
+                        repo_add_output = subprocess.run([REPO_ADD_BIN, '-q', '-R', settings.PACMANDB_FILENAME]
+                                                         + built_pkgs, check=True, stderr=subprocess.PIPE,
+                                                         cwd=settings.PACMANREPO_PATH) \
+                                                        .stderr.decode('UTF-8').strip('\n')
+                        if repo_add_output:
+                            logger.warning(repo_add_output)
+                        if key:
+                            try:
+                                key.sign(os.path.join(settings.PACMANREPO_PATH, settings.PACMANDB_FILENAME))
+                                key.sign(os.path.join(settings.PACMANREPO_PATH, settings.PACMAN_FILESDB_FILENAME))
+                            except gpg.errors.GpgError:
+                                logger.exception("Error while signing repo databases:")
+                    except subprocess.CalledProcessError:
+                        logger.exception("Updating the repo database failed:")
             else:
                 pkgbase.build_status = 'FAILURE'
 
