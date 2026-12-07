@@ -6,15 +6,47 @@ services:
       dockerfile: Dockerfile
     container_name: abs_cd
     restart: on-failure:3
-    ports:
-      - '8000:8000'
+    depends_on:
+      - sockguard
+    environment:
+      DOCKER_SOCKET: tcp://sockguard:2375
+#    ports:
+#      - '8000:8000'
     volumes:
-      - '/var/run/docker.sock:/var/run/docker.sock'
       - '/var/local/abs_cd/data:/opt/abs_cd/data'
       - '/srv/abs_cd/staticfiles:/opt/abs_cd/staticfiles'
       - 'local-repo:/repo'
       - '/var/local/abs_cd/packages:/var/packages'
       - '/var/local/abs_cd/.gnupg:/root/.gnupg'
       - '/var/cache/pacman:/var/cache/pacman'
+    networks:
+      - default
+      - sockguard_net
+
+  sockguard:
+    image: codeswhat/sockguard:latest
+    container_name: abs_cd-sockguard
+    restart: on-failure:3
+    group_add:
+      - "959"
+    command:
+      - serve
+      - --config
+      - /etc/sockguard/sockguard.yaml
+    volumes:
+      - '/var/run/docker.sock:/var/run/docker.sock:ro'
+      - './sockguard.yaml:/etc/sockguard/sockguard.yaml:ro'
+    networks:
+      - sockguard_net
+
 volumes:
   local-repo:
+
+networks:
+  default:
+    name: abs_cd_default
+  sockguard_net:
+    driver: bridge
+    internal: true
+    attachable: false
+    name: sockguard_net

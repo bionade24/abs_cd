@@ -28,8 +28,9 @@ The cronjob checking for updated repos is in the settings.py, too.
 Set `DEBUG=True` in `data/settings.ini` to allow django serving static files for development purposes.  
   
 Optionally, a private ssh key for pushing/morring the PKGBUILD git repos of selected pkgs to the AUR on successfull builds, can be provided in the `data/` folder.  
-Podman: Mount the podman socket instead, you can also manipulate the socket URL in the django container under `data/settings.ini`. Currently, the dev version of podman-compose is necessary. An example compose yaml for rootless mode can be found here: https://github.com/bionade24/abs_cd/issues/7#issuecomment-753252831  
-  
+
+Podman: Enable & mount the podman socket into the socketguard container instead. If you encounter any issues with podman after switching to the new socketguard system, pls report them.  
+
 Access repo/packages:
 =
 1. Either mount `abs_cd_local-repo` in a second container. Please be aware that then your pacman.conf repo name has to be changed from `abs_cd_local-repo` to your own in `settings.ini`. You can provide a unencrypted gpg key for signing packages and the repo database in the webinterface. If you don't do that, please be sure to provide your repo only over https to ensure data integrity.  

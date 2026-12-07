@@ -1,0 +1,88 @@
+listen:
+  address: 0.0.0.0:2375
+  insecure_allow_plain_tcp: true
+  insecure_allow_unauthenticated_clients: true
+
+upstream:
+  socket: /var/run/docker.sock
+
+log:
+  level: info
+  format: json
+  access_log: true
+
+health:
+  enabled: true
+  path: /health
+
+insecure_allow_read_exfiltration: true
+
+rules:
+  - match: {method: GET, path: "/_ping"}
+    action: allow
+  - match: {method: HEAD, path: "/_ping"}
+    action: allow
+  - match: {method: GET, path: "/version"}
+    action: allow
+  - match: {method: GET, path: "/info"}
+    action: allow
+  - match: {method: GET, path: "/containers/json"}
+    action: allow
+  - match: {method: GET, path: "/containers/*/json"}
+    action: allow
+  - match: {method: GET, path: "/containers/*/logs"}
+    action: allow
+  - match: {method: POST, path: "/containers/create"}
+    action: allow
+  - match: {method: POST, path: "/containers/*/start"}
+    action: allow
+  - match: {method: POST, path: "/containers/*/wait"}
+    action: allow
+  - match: {method: DELETE, path: "/containers/*"}
+    action: allow
+  - match: {method: GET, path: "/images/json"}
+    action: allow
+  - match: {method: GET, path: "/images/**/json"}
+    action: allow
+  - match: {method: GET, path: "/images/**/history"}
+    action: allow
+  - match: {method: POST, path: "/build"}
+    action: allow
+  - match: {method: GET, path: "/volumes"}
+    action: allow
+  - match: {method: "*", path: "/**"}
+    action: deny
+    reason: "not allowed by sockguard policy"
+
+request_body:
+  build:
+    allow_run_instructions: true
+  image_pull:
+    allow_all_registries: false
+    allowed_registries:
+      - docker.io
+  container_create:
+    allow_privileged: false
+    allow_host_network: false
+    allow_host_pid: false
+    allow_host_ipc: false
+    allow_host_userns: false
+    allow_host_cgroupns: false
+    allowed_bind_mounts:
+      - /var/local/abs_cd/packages
+      - /var/cache/pacman/pkg
+    allow_all_devices: false
+    allowed_devices: []
+    allow_device_requests: false
+    allow_device_cgroup_rules: false
+    allow_all_capabilities: false
+    allowed_capabilities: []
+    deny_unconfined_seccomp: true
+    deny_unconfined_apparmor: true
+    deny_unconfined_system_paths: true
+    deny_selinux_disable: true
+    allow_sysctls: false
+    deny_published_ports: true
+  container_remove:
+    allow_force: false
+    allow_remove_volumes: false

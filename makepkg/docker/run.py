@@ -57,14 +57,26 @@ def main():
         '--sysupgrade',
         action='store_true',
         help="Run pacman -Syu before building")
+    parser.add_argument(
+        '--pkgname',
+        required=True,
+        metavar='NAME',
+        help="name of the package directory below /src to build")
 
     parser_args, makepkg_extra_flags = parser.parse_known_args()
 
-    if not os.path.isfile("/src/PKGBUILD") or os.path.islink("/src/PKGBUILD"):
+    pkgname = parser_args.pkgname
+    if (not pkgname or pkgname in ('.', '..') or os.sep in pkgname
+            or (os.altsep is not None and os.altsep in pkgname)):
+        log(f"Invalid package name \"{pkgname}\"! Aborting.")
+        print_and_exit(2)
+
+    src_folder = os.path.join("/src", pkgname)
+    if not os.path.isfile(os.path.join(src_folder, "PKGBUILD")) \
+            or os.path.islink(os.path.join(src_folder, "PKGBUILD")):
         log("No PKGBUILD file found! Aborting.")
         print_and_exit(2)
 
-    src_folder = "/src"
     for entry in os.listdir(src_folder):
         srcpath = os.path.join(src_folder, entry)
         destpath = os.path.join(USERDIR, entry)

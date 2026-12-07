@@ -8,12 +8,12 @@ from datetime import datetime, timedelta
 from django.utils import timezone
 from django.conf import settings
 from cd_manager import models
-from cd_manager.path_helper import package_dir
 from .docker_conn import Connection
 
 
 REPO_ADD_BIN = '/usr/bin/repo-add'
 BUILDCONT_IMG = 'abs_cd/makepkg'
+MAKEPKG_IMG_VERSION = '2'
 logger = logging.getLogger(__name__)
 
 
@@ -40,6 +40,10 @@ class PackageSystem:
         except docker.errors.ImageNotFound:
             self._generate_image()
             return
+        if (image.labels or {}).get('org.abs-cd.makepkg-version') != MAKEPKG_IMG_VERSION:
+            logger.info(f"Makepkg image is outdated, regenerating {BUILDCONT_IMG}")
+            self._generate_image()
+            return
         one_week_ago = timezone.now() - timedelta(days=7)
         if datetime.utcfromtimestamp(image.history()[0]['Created']) < one_week_ago:
             self._generate_image()
@@ -64,12 +68,12 @@ class PackageSystem:
             # Use microseconds as a fake UUID for container names to
             # prevent name conflicts
             container_name = f'mkpkg_{pkgbase.name}_{datetime.now().microsecond}'
+            build_command = f'--pkgname {pkgbase.name} {makepkg_args}'
             container_output = \
-                Connection().containers.run(image=BUILDCONT_IMG, command=(makepkg_args),
+                Connection().containers.run(image=BUILDCONT_IMG, command=build_command,
                                             remove=False, mem_limit=settings.D_MEM_LIMIT, memswap_limit=settings.D_SWAP_LIMIT,
                                             cpu_shares=settings.D_CPU_SHARES,
-                                            volumes={package_dir(settings.PKGBUILDREPOS_HOST_PATH,
-                                                           pkgbase.name):
+                                            volumes={settings.PKGBUILDREPOS_HOST_PATH:
                                                      {'bind': '/src', 'mode': 'ro'},
                                                      get_pacmanrepo_host_path():
                                                      {'bind': settings.PACMANREPO_PATH, 'mode': 'rw'},

@@ -1,4 +1,5 @@
 import logging
+import os
 import docker
 from abs_cd.confighelper import Confighelper
 
@@ -11,10 +12,10 @@ class Connection():
 
     def __new__(self):
         if not self.__docker_conn:
-            Connection.__docker_conn = docker.DockerClient(base_url=Confighelper()
-                                                           .get_setting('DOCKER_SOCKET',
-                                                                        'unix:///var/run/docker.sock'),
-                                                           version='auto', tls=False)
+            base_url = os.environ.get('DOCKER_SOCKET') or Confighelper() \
+                .get_setting('DOCKER_SOCKET', 'unix:///var/run/docker.sock')
+            Connection.__docker_conn = docker.DockerClient(
+                base_url=base_url, version='auto', tls=False)
             logger.debug("Successfully established connection")
         else:
             logger.debug("Connection to Docker socket already established")
