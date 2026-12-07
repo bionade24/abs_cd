@@ -24,12 +24,14 @@ Config:
 Per default, the config and data is stored under `/var/local/abs_cd/`.  
 The most relevant config options can be configure in `settings.ini`, which automatically gets copied from `settings.ini.template` and filled out if not manually provided.  
 Behaves like any Django App, so the [Django documentation](https://docs.djangoproject.com/en/5.1/) will help you with most things. (e.g. django settings.py is under abs_cd/abs_cd/settings.py and call `python manage.py createsuperuser` in the container to create admin user)  
+Furthermore, you need to set the correct gid under `grou_add` in the compose yaml. This is the gid of the docker group on your host.  
+  
 The cronjob checking for updated repos is in the settings.py, too.  
 Set `DEBUG=True` in `data/settings.ini` to allow django serving static files for development purposes.  
   
 Optionally, a private ssh key for pushing/morring the PKGBUILD git repos of selected pkgs to the AUR on successfull builds, can be provided in the `data/` folder.  
 
-Podman: Enable & mount the podman socket into the socketguard container instead. If you encounter any issues with podman after switching to the new socketguard system, pls report them.  
+Podman: Enable & mount the podman socket into the socketguard container instead. In the compose yaml, add replace the gid under `grou_add` with the gid of the podman group on your host. If you encounter any issues with podman after switching to the new socketguard system, pls report them.  
 
 Access repo/packages:
 =

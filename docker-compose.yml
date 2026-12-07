@@ -28,7 +28,7 @@ services:
     container_name: abs_cd-sockguard
     restart: on-failure:3
     group_add:
-      - "959"
+      - "959" # Replace this num with the gid of your docker/podman group
     command:
       - serve
       - --config
