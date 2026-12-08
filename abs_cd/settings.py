@@ -9,6 +9,7 @@ https://docs.djangoproject.com/en/5.0/ref/settings/
 """
 
 import os
+import shlex
 from django.core.management import utils
 from urllib.parse import urlparse
 
@@ -120,6 +121,10 @@ CRONJOBS = [
     ('0 12 1 * *', 'cd_manager.cron.clean_pacman_cache'),
 ]
 
+# cron does not inherit the container environment, so the Docker socket URL
+# has to be baked into the generated crontab.
+CRONTAB_COMMAND_PREFIX = (f"DOCKER_SOCKET={shlex.quote(os.environ['DOCKER_SOCKET'])}"
+                          if os.environ.get('DOCKER_SOCKET') else '')
 
 # Internationalization
 # https://docs.djangoproject.com/en/5.0/topics/i18n/
